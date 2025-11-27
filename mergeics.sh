@@ -34,6 +34,8 @@ events_file=$(mktemp)       # Stores all VEVENT blocks
 # Flag to track if we've written the header yet (only write it once)
 header_written=false
 
+echo '' > "$output_file"
+
 # Loop through each input ICS file
 for ics_file in $input_files; do
     # Check if the file exists
@@ -55,7 +57,8 @@ for ics_file in $input_files; do
             # Trim leading/trailing whitespace for comparison
             trimmed=$(echo "$line" | xargs)
             if [[ "$trimmed" =~ ^VERSION: ]]; then
-                echo "$line" >> "$tmp_file"
+                # Write the VERSION line without leading spaces
+                echo "$trimmed" >> "$tmp_file"
             fi
         done < "$ics_file"
         header_written=true
@@ -74,8 +77,8 @@ for ics_file in $input_files; do
             in_timezone=true
         fi
         # If we're inside a timezone block, save this line
-        if [ "$in_timezone" = true ]; then
-            echo "$line" >> "$timezones_file"
+        if [ "$in_timezone" = true ] && [[ -n "$trimmed" ]]; then
+            printf '%s' "$line" >> "$timezones_file"
         fi
         # When we find END:VTIMEZONE, stop capturing
         if [[ "$trimmed" =~ ^END:VTIMEZONE ]]; then
@@ -95,8 +98,8 @@ for ics_file in $input_files; do
             in_event=true
         fi
         # If we're inside an event block, save this line
-        if [ "$in_event" = true ]; then
-            echo "$line" >> "$events_file"
+        if [ "$in_event" = true ] && [[ -n "$trimmed" ]]; then
+            printf '%s' "$line" >> "$events_file"
         fi
         # When we find END:VEVENT, stop capturing
         if [[ "$trimmed" =~ ^END:VEVENT ]]; then
@@ -117,10 +120,25 @@ done
 cat "$tmp_file" > "$output_file"        # Write header
 cat "$timezones_file" >> "$output_file" # Add all timezones
 cat "$events_file" >> "$output_file"    # Add all events
-echo "END:VCALENDAR" >> "$output_file"  # Write footer
+printf '%s\r\n' "END:VCALENDAR" >> "$output_file" # Write footer
+
+# Convert Unix line endings (LF) to Windows line endings (CRLF)
+# ICS files require CRLF line endings per RFC 5545
+if command -v unix2dos &> /dev/null; then
+    unix2dos "$output_file" 2>/dev/null
+elif command -v sed &> /dev/null; then
+    sed -i ".bak" 's/$/' "$output_file"
+else
+    # Fallback: use perl if available
+    perl -pi -e 's/\n/\r\n/' "$output_file" 2>/dev/null || true
+fi
 
 # Clean up temporary files (we don't need them anymore)
 rm "$tmp_file" "$timezones_file" "$events_file"
+
+# Ensure we have the right line endings and no leading spaces on the lines.
+awk 'NF' "$output_file"
+sed -i ".bak" 's/^ *//g' "$output_file"
 
 # Print success message
 echo "Combined ICS file created: $output_file"
